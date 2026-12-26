@@ -20,6 +20,8 @@ import com.nanoassist.app.model.SystemSettingTarget
 import com.nanoassist.app.router.DeviceActionRouter
 import com.nanoassist.app.router.DeviceIntent
 import com.nanoassist.app.router.TorchAction
+import com.nanoassist.app.voice.VoiceInputController
+import com.nanoassist.app.voice.VoiceOutputController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val prefs = application.getSharedPreferences("nanoassist_prefs", Application.MODE_PRIVATE)
     private var activeAssistantMessageId: String? = null
+
+    private val voiceOutput = VoiceOutputController(application)
+    private val voiceInput = VoiceInputController(application) { transcript ->
+        sendMessage(transcript)
+    }
 
     private val toolSet = DeviceToolSet(
         flashlightController = flashlight,
@@ -55,7 +62,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             preferredBackend = loadPreferredBackend(),
             hybridInstantActions = prefs.getBoolean(KEY_HYBRID_ROUTER, true),
             freeStorageBytes = statusProvider.freeInternalStorageBytes(),
-            isOnline = statusProvider.isOnline()
+            isOnline = statusProvider.isOnline(),
+            voiceRepliesEnabled = prefs.getBoolean(KEY_VOICE_REPLIES, true)
         )
     )
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
@@ -93,6 +101,23 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+        viewModelScope.launch {
+            voiceInput.state.collect { voice ->
+                _uiState.update {
+                    it.copy(
+                        isListening = voice.listening,
+                        listeningPartial = voice.transcriptPreview,
+                        voiceOnDeviceOnly = voice.onDeviceEngine,
+                        voiceError = voice.errorText
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            voiceOutput.state.collect { speak ->
+                _uiState.update { it.copy(isSpeaking = speak.speaking) }
+            }
+        }
 
         autoLoadSavedOrFirstModel()
     }
@@ -109,6 +134,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun sendMessage(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
+        voiceOutput.stop()
+        if (_uiState.value.isListening) {
+            voiceInput.cancelListening()
+        }
         if (_uiState.value.isGenerating) {
             stopGeneration()
         }
@@ -410,11 +439,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         appendMessage(assistantMsg)
         _uiState.update { it.copy(isGenerating = true) }
 
+        if (_uiState.value.voiceRepliesEnabled) {
+            voiceOutput.beginStream()
+        }
         engineManager.generateReply(
             prompt = prompt,
             onChunk = { chunk ->
                 updateMessage(assistantMsg.id) { msg ->
                     msg.copy(text = msg.text + chunk)
+                }
+                if (_uiState.value.voiceRepliesEnabled) {
+                    voiceOutput.pushStreamChunk(chunk)
                 }
             },
             onComplete = {
@@ -423,6 +458,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         isStreaming = false,
                         text = msg.text.ifBlank { if (msg.cards.isNotEmpty()) "Done." else "(Empty response)" }
                     )
+                }
+                if (_uiState.value.voiceRepliesEnabled) {
+                    voiceOutput.finishStream()
                 }
                 activeAssistantMessageId = null
                 _uiState.update { it.copy(isGenerating = false) }
@@ -434,6 +472,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         text = msg.text.ifBlank { "Error: $error" }
                     )
                 }
+                voiceOutput.stop()
                 activeAssistantMessageId = null
                 _uiState.update { it.copy(isGenerating = false) }
             }
@@ -442,6 +481,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun stopGeneration() {
         engineManager.stopGeneration()
+        voiceOutput.stop()
         activeAssistantMessageId?.let { id ->
             updateMessage(id) { it.copy(isStreaming = false) }
         }
@@ -541,14 +581,51 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearChat() {
         stopGeneration()
+        voiceInput.cancelListening()
+        voiceOutput.stop()
         engineManager.resetConversation()
         _uiState.update { it.copy(messages = listOf(welcomeMessage())) }
+    }
+
+    fun startVoiceInput() {
+        voiceOutput.stop()
+        if (_uiState.value.isGenerating) {
+            stopGeneration()
+        }
+        voiceInput.beginListening()
+    }
+
+    fun stopVoiceInput() {
+        voiceInput.endListening()
+    }
+
+    fun cancelVoiceInput() {
+        voiceInput.cancelListening()
+    }
+
+    fun toggleVoiceReplies() {
+        val next = !_uiState.value.voiceRepliesEnabled
+        prefs.edit().putBoolean(KEY_VOICE_REPLIES, next).apply()
+        _uiState.update { it.copy(voiceRepliesEnabled = next) }
+        if (!next) {
+            voiceOutput.stop()
+        }
+    }
+
+    fun dismissVoiceError() {
+        voiceInput.clearError()
     }
 
     fun requiredMediaPermissions(): Array<String> = search.requiredMediaPermissions()
 
     private fun appendMessage(message: ChatMessage) {
         _uiState.update { it.copy(messages = it.messages + message) }
+        if (message.role == MessageRole.ASSISTANT &&
+            !message.isStreaming &&
+            _uiState.value.voiceRepliesEnabled
+        ) {
+            voiceOutput.speakNow(message.text)
+        }
     }
 
     private fun updateMessage(id: String, transform: (ChatMessage) -> ChatMessage) {
@@ -567,6 +644,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        voiceInput.destroy()
+        voiceOutput.shutdown()
         engineManager.shutdown()
         super.onCleared()
     }
@@ -575,6 +654,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_SELECTED_MODEL_PATH = "selected_model_path"
         private const val KEY_BACKEND = "preferred_backend"
         private const val KEY_HYBRID_ROUTER = "hybrid_router"
+        private const val KEY_VOICE_REPLIES = "voice_replies_enabled"
 
         private fun welcomeMessage() = ChatMessage(
             role = MessageRole.ASSISTANT,

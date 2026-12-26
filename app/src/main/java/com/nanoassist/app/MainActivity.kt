@@ -1,6 +1,7 @@
 package com.nanoassist.app
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,13 +33,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -66,9 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nanoassist.app.ui.AssistantViewModel
@@ -102,9 +111,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NanoAssistScreen(viewModel: AssistantViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var showModelSheet by remember { mutableStateOf(false) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.startVoiceInput()
+    }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -153,6 +169,25 @@ private fun NanoAssistScreen(viewModel: AssistantViewModel = viewModel()) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { viewModel.toggleVoiceReplies() }) {
+                        Icon(
+                            imageVector = if (uiState.voiceRepliesEnabled) {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            },
+                            contentDescription = if (uiState.voiceRepliesEnabled) {
+                                "Mute spoken replies"
+                            } else {
+                                "Enable spoken replies"
+                            },
+                            tint = when {
+                                uiState.isSpeaking -> EmeraldOffline
+                                uiState.voiceRepliesEnabled -> CyanAccent
+                                else -> TextMuted
+                            }
+                        )
+                    }
                     IconButton(onClick = { showModelSheet = true }) {
                         Icon(Icons.Rounded.Memory, "Manage offline models", tint = CyanAccent)
                     }
@@ -262,6 +297,88 @@ private fun NanoAssistScreen(viewModel: AssistantViewModel = viewModel()) {
                 )
             }
 
+            // Active voice listening pill or dismissible error banner
+            if (uiState.isListening) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = CoralAlert.copy(alpha = 0.14f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = CoralAlert,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = uiState.listeningPartial.ifBlank {
+                                if (uiState.voiceOnDeviceOnly) "Listening offline…" else "Listening…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { viewModel.cancelVoiceInput() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel listening",
+                                tint = TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                uiState.voiceError?.let { err ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = AmberTorch.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AmberTorch,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { viewModel.dismissVoiceError() },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Message composer
             Surface(
                 color = SurfaceDark,
@@ -277,7 +394,7 @@ private fun NanoAssistScreen(viewModel: AssistantViewModel = viewModel()) {
                         value = input,
                         onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("Ask offline, toggle flash, search…", color = TextMuted) },
+                        placeholder = { Text("Ask offline, tap mic, toggle flash…", color = TextMuted) },
                         maxLines = 4,
                         shape = RoundedCornerShape(24.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -299,6 +416,36 @@ private fun NanoAssistScreen(viewModel: AssistantViewModel = viewModel()) {
                         )
                     )
                     Spacer(Modifier.width(8.dp))
+                    val listening = uiState.isListening
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (listening) CoralAlert else SurfaceElevated)
+                            .clickable {
+                                if (listening) {
+                                    viewModel.stopVoiceInput()
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        viewModel.startVoiceInput()
+                                    } else {
+                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (listening) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                            contentDescription = if (listening) "Stop listening" else "Voice input",
+                            tint = if (listening) ObsidianBg else CyanAccent
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                     val generating = uiState.isGenerating
                     Box(
                         modifier = Modifier

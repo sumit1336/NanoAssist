@@ -8,6 +8,10 @@ An Android (Kotlin + Jetpack Compose) assistant similar to Gemini Nano that runs
   - Streams replies token-by-token on a dedicated background thread (`CPU` or `GPU/OpenCL` with automatic CPU fallback).
   - Supports tool calling via `DeviceToolSet` (`@Tool` / `ToolSet`).
   - One-tap model download (`Qwen 3 0.6B` ~585 MB or `Gemma 4 E2B` ~2.3 GB from Hugging Face `litert-community`), local `.litertlm` file import, or `adb push` auto-detection.
+- **Offline Voice (0 MB Extra APK Size)**
+  - **Voice Input**: Tap the mic button next to Send — uses Android's on-device `SpeechRecognizer` (`createOnDeviceSpeechRecognizer` on Android 12+, `EXTRA_PREFER_OFFLINE` fallback on older versions).
+  - **Spoken Replies**: Uses Android's built-in offline `TextToSpeech` with streaming sentence playback and a mute/unmute speaker toggle in the top bar.
+  - *Tip:* Make sure your language's offline speech pack is downloaded in **Android Settings → Languages → On-device speech recognition**.
 - **Instant Hardware Control (Works Offline, 0 MB Model Required)**
   - **Flashlight / Torch**: ON, OFF, toggle, external Quick Settings sync (`TorchCallback`), and Morse **SOS strobe** mode.
   - **System Status**: Battery level/charging, free storage, available RAM, and offline/online network state.

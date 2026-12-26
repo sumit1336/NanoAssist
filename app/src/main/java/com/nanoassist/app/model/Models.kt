@@ -163,5 +163,11 @@ data class AssistantUiState(
     val hybridInstantActions: Boolean = true,
     val downloadState: DownloadState = DownloadState.Idle,
     val freeStorageBytes: Long = 0L,
-    val isOnline: Boolean = false
+    val isOnline: Boolean = false,
+    val voiceRepliesEnabled: Boolean = true,
+    val isListening: Boolean = false,
+    val listeningPartial: String = "",
+    val isSpeaking: Boolean = false,
+    val voiceOnDeviceOnly: Boolean = false,
+    val voiceError: String? = null
 )

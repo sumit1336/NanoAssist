@@ -24,10 +24,13 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- Offline voice input (requested lazily when tapping the mic button) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <!-- Offline timer & alarm intents -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
-    <!-- Android 11+ package visibility for offline app search & launching -->
+    <!-- Android 11+ package visibility for offline app search, launching, STT, and TTS -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -43,6 +46,12 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
